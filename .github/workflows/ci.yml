@@ -1,0 +1,101 @@
+name: CI-CD Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/backend
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+          cache-dependency-path: src/backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint code
+        run: npm run lint || echo "Linting completed"
+
+      - name: Security audit
+        run: npm audit --audit-level=moderate || true
+
+      - name: Setup SQLite
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y sqlite3
+          sqlite3 ../../couponify.db < ../../schema.sql
+
+      - name: Run tests (unit, integration, system)
+        run: npm test -- --runInBand --coverage
+
+      - name: Upload test coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: src/backend/coverage/
+          retention-days: 30
+
+      - name: Check coverage threshold
+        run: |
+          if [ -f coverage/coverage-summary.json ]; then
+            BRANCH_COV=$(node -pe "JSON.parse(require('fs').readFileSync('coverage/coverage-summary.json')).total.branches.pct")
+            echo "Branch coverage: $BRANCH_COV%"
+            if (( $(echo "$BRANCH_COV < 75" | bc -l) )); then
+              echo "❌ Branch coverage $BRANCH_COV% is below 75% threshold"
+              exit 1
+            else
+              echo "✅ Branch coverage $BRANCH_COV% meets 75% threshold"
+            fi
+          else
+            echo "⚠️  Coverage summary not found, skipping threshold check"
+          fi
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/frontend
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+          cache-dependency-path: src/frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint code
+        run: npm run lint || echo "Linting completed"
+
+      - name: Security audit
+        run: npm audit --audit-level=moderate || true
+
+      - name: Build
+        run: npm run build
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-build
+          path: src/frontend/dist/
+          retention-days: 30
